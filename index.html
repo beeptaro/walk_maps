@@ -44,6 +44,24 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
 </header>
 
 <style>
+.picks{padding-top:0;padding-bottom:16px}
+.picks h2{font-size:20px;margin-bottom:10px}
+.cards{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px}
+.card{flex:0 0 240px;scroll-snap-align:start;text-align:left;border:2px solid transparent;border-radius:14px;background:var(--card);padding:0;overflow:hidden;min-height:0;display:flex;flex-direction:column}
+.card[aria-current=true]{border-color:var(--pink)}
+.card img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block;background:#000}
+.card .tx{padding:8px 10px 10px;display:grid;gap:2px}
+.card b{font-size:15px;line-height:1.3}
+.card small{color:var(--sub);font-size:13px}
+.badge{justify-self:start;font-size:12px;padding:1px 8px;border-radius:999px;background:var(--gold);color:#13233f;margin-top:4px}
+.badge.no{background:transparent;border:1px solid var(--line);color:var(--sub)}
+</style>
+<section class="band picks">
+  <h2>厳選マップ</h2>
+  <div class="cards" id="cards"></div>
+</section>
+
+<style>
 .stage{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px;padding-top:0}
 .vid{aspect-ratio:16/9;background:#000;border-radius:16px;overflow:hidden}
 .vid iframe,.vid>div{width:100%;height:100%;display:block}
@@ -126,7 +144,7 @@ textarea{width:100%;min-height:140px;margin:10px 0;padding:10px;border-radius:10
 const $=s=>document.querySelector(s);
 const fmt=t=>{t=Math.max(0,Math.floor(t||0));const h=Math.floor(t/3600),m=Math.floor(t%3600/60),s=t%60;return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(s).padStart(2,'0')};
 const LS='walkmap:';
-let vid='5LxEk7euAh0',pts=[],mode='view',player=null,ready=false,curIdx=-1,toastTimer=null;
+let vid=null,pts=[],mode='view',player=null,ready=false,curIdx=-1,toastTimer=null;
 
 function toast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('on');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('on'),2200)}
 function load(){try{pts=JSON.parse(localStorage.getItem(LS+vid))||[]}catch(e){pts=[]}}
@@ -142,16 +160,11 @@ const bases={
 bases['地図'].addTo(map);
 L.control.layers(bases,null,{position:'topright'}).addTo(map);
 
-// 動画ごとの下準備（目安の場所と、チャプターから推定した地点）
-const PRESETS={
- 'Q-1FkUNb-yY':{center:[28.3712,-81.5494],zoom:16,ref:[['スペースシップ・アース',28.3753,-81.5494],['メキシコ',28.3722,-81.5513],['ノルウェー',28.3711,-81.5524],['中国',28.3699,-81.5532],['ドイツ',28.3686,-81.5528],['イタリア',28.3675,-81.5517],['アメリカン・アドベンチャー',28.3670,-81.5494],['日本',28.3675,-81.5470],['モロッコ',28.3684,-81.5458],['フランス',28.3695,-81.5455],['イギリス',28.3709,-81.5458],['カナダ',28.3721,-81.5470]],seed:[]},
- '5LxEk7euAh0':{center:[40.7560,-73.9800],zoom:16,ref:[['ブライアント・パーク',40.7536,-73.9832],['ラジオシティ',40.7600,-73.9800],['ロックフェラー・センター',40.7587,-73.9787],['セント・パトリック大聖堂',40.7585,-73.9760],['ニューヨーク公共図書館',40.7532,-73.9822],['ワン・ヴァンダービルト',40.7531,-73.9787],['グランド・セントラル駅',40.7527,-73.9772],['クライスラー・ビル',40.7516,-73.9755],['エンパイア・ステート・ビル',40.7484,-73.9857]],
-  seed:[[0,40.7546,-73.9843,'ブライアント・パークと42丁目'],[233,40.7581,-73.9818,'6番街の朝ラッシュ'],[430,40.7600,-73.9800,'ラジオシティ'],[645,40.7588,-73.9790,'ロックフェラーのツリーとリンク'],[707,40.7586,-73.9784,'朝のアイススケート'],[780,40.7582,-73.9768,'サックスとセント・パトリック'],[1088,40.7554,-73.9793,'エンパイア・ステートが見える'],[1398,40.7531,-73.9813,'ニューヨーク公共図書館'],[1585,40.7518,-73.9805,'東40丁目の湯気'],[1780,40.7529,-73.9789,'ワン・ヴァンダービルトを見上げる'],[1875,40.7520,-73.9768,'東42丁目とパーク・アベニュー高架'],[1980,40.7518,-73.9760,'グランド・セントラルとクライスラー'],[2183,40.7523,-73.9776,'ヴァンダービルト・ホール'],[2280,40.7527,-73.9772,'メイン・コンコース'],[2442,40.7533,-73.9768,'ホーム'],[2660,40.7522,-73.9781,'42丁目に戻る']]}
-};
+let VIDEOS=[];const byId=id=>VIDEOS.find(v=>v.id===id);
 const refLayer=L.layerGroup().addTo(map);
 function applyPreset(){
   refLayer.clearLayers();
-  const pr=PRESETS[vid];if(!pr)return;
+  const pr=byId(vid);if(!pr)return;
   pr.ref.forEach(([n,a,b])=>{
     L.circleMarker([a,b],{radius:6,color:'#fff',weight:1.5,fillColor:'#7a5cff',fillOpacity:.95,bubblingMouseEvents:false})
      .bindTooltip(n).on('click',()=>{if(mode==='rec')addPt(a,b,n);else toast(n+'（目安）')}).addTo(refLayer);
@@ -254,8 +267,7 @@ function fit(){if(pts.length>1)map.fitBounds(route.getBounds(),{padding:[30,30]}
 $('#loadForm').addEventListener('submit',e=>{
   e.preventDefault();const id=parseId($('#vidIn').value);
   if(!id){toast('YouTubeのURLか動画IDを入れてください');return}
-  vid=id;load();applyPreset();render();fit();
-  if(ready)player.cueVideoById(vid);
+  selectVideo(id);
   toast('動画を読み込みました');
 });
 
@@ -274,8 +286,31 @@ $('#clear').onclick=()=>{if(!pts.length)return;const b=$('#clear');if(b.dataset.
 window.onYouTubeIframeAPIReady=()=>{
   player=new YT.Player('yt',{videoId:vid,playerVars:{playsinline:1,rel:0},events:{onReady:()=>{ready=true;tick(true)},onStateChange:e=>{e.data===1?startTick():stopTick()}}});
 };
-load();applyPreset();render();fit();
-const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';document.body.append(s);
+function renderCards(){
+  const c=$('#cards');c.replaceChildren();
+  VIDEOS.forEach(v=>{
+    const b=document.createElement('button');b.className='card';b.setAttribute('aria-current',v.id===vid);
+    const img=document.createElement('img');img.src='https://i.ytimg.com/vi/'+v.id+'/mqdefault.jpg';img.alt='';img.loading='lazy';
+    const tx=document.createElement('span');tx.className='tx';
+    const t=document.createElement('b');t.textContent=v.title;
+    const s=document.createElement('small');s.textContent=v.place+' ・ '+v.channel;
+    const bd=document.createElement('span');bd.className='badge'+(v.seed.length?'':' no');bd.textContent=v.seed.length?'足取り '+v.seed.length+'地点':'足取りなし（記録して作る）';
+    tx.append(t,s,bd);b.append(img,tx);b.onclick=()=>{selectVideo(v.id);window.scrollTo({top:$('.stage').offsetTop-10,behavior:'smooth'})};c.append(b);
+  });
+}
+function selectVideo(id){
+  vid=id;$('#vidIn').value='https://www.youtube.com/watch?v='+id;
+  try{if(location.hash.slice(1)!==id)history.replaceState(null,'','#'+id)}catch(e){}
+  load();applyPreset();render();fit();renderCards();
+  if(ready)player.cueVideoById(vid);
+}
+window.addEventListener('hashchange',()=>{const id=location.hash.slice(1);if(/^[\w-]{11}$/.test(id)&&id!==vid)selectVideo(id)});
+fetch('videos.json').then(r=>r.json()).catch(()=>[]).then(list=>{
+  VIDEOS=list;
+  const h=location.hash.slice(1);
+  selectVideo(/^[\w-]{11}$/.test(h)?h:(VIDEOS[0]?VIDEOS[0].id:'5LxEk7euAh0'));
+  const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';document.body.append(s);
+});
 }
 </script>
 </body>
