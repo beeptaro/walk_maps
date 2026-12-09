@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>歩く世界地図 試作</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+/* VOICE: 旅のわくわく、でも道具として静かに
+   IDEA: 動画と地図が一本の道すじでつながる「歩く地図」
+   PICTURE: 動画と地図を横並び、ピンクの現在地が道をたどる
+   COLOUR and TYPE: 夜のラグーン紺 / 白 / ピンクの現在地 / 黄色の道すじ、Zen Maru Gothic + Noto Sans JP
+   LAYOUT: 上に動画と地図、下に記録リスト。600px以下は縦積み */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1626);--ink:light-dark(#13233f,#e8eef8);--sub:light-dark(#5b6b85,#9fb0c8);--line:light-dark(#dfe5ee,#22324a);--card:light-dark(#f3f6fa,#12213a);--pink:#ff4f8b;--gold:#ffc21a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Hiragino Sans",sans-serif;overflow-x:clip}
+.band{padding:clamp(18px,3vw,40px) max(4vw,14px);max-width:1280px;margin:0 auto}
+h1,h2{font-weight:700;line-height:1.1;margin:0}
+button,input,textarea{font:inherit;font-size:16px;color:inherit}
+button{min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:var(--card);cursor:pointer}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between;padding-bottom:14px}
+.top h1{font-size:clamp(28px,4vw,44px)}
+.top p{margin:6px 0 0;color:var(--sub)}
+.load{display:flex;gap:8px;flex:1 1 320px;max-width:520px}
+.load input{flex:1;min-height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg)}
+</style>
+<header class="band top">
+  <div>
+    <h1>歩く世界地図</h1>
+    <p>動画の「いま」と、地図の「ここ」をつなぐ試作版</p>
+  </div>
+  <form class="load" id="loadForm">
+    <input id="vidIn" value="https://www.youtube.com/watch?v=5LxEk7euAh0" aria-label="YouTubeのURLまたは動画ID">
+    <button type="submit">読み込む</button>
+  </form>
+</header>
+
+<style>
+.stage{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px;padding-top:0}
+.vid{aspect-ratio:16/9;background:#000;border-radius:16px;overflow:hidden}
+.vid iframe,.vid>div{width:100%;height:100%;display:block}
+.mapbox{position:relative;border-radius:16px;overflow:hidden;min-height:340px;border:1px solid var(--line)}
+#map{position:absolute;inset:0}
+.mapbox.rec #map{cursor:crosshair}
+.banner{position:absolute;left:10px;right:10px;bottom:10px;z-index:500;background:var(--pink);color:#fff;border-radius:12px;padding:8px 12px;font-size:14px;display:none}
+.mapbox.rec .banner{display:block}
+.bar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;grid-column:1/-1}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;padding:3px;background:var(--card)}
+.seg button{border:0;background:transparent}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.clock{font-variant-numeric:tabular-nums;font-weight:600;font-size:20px;white-space:nowrap}
+.where{color:var(--sub);font-size:14px}
+label.chk{display:flex;gap:8px;align-items:center;min-height:44px}
+label.chk input{width:20px;height:20px;accent-color:var(--pink)}
+@media(max-width:860px){.stage{grid-template-columns:1fr}.mapbox{min-height:360px}}
+</style>
+<main class="band stage">
+  <div class="vid"><div id="yt"></div></div>
+  <div class="mapbox" id="mapbox">
+    <div id="map"></div>
+    <div class="banner">再生しながら、いま歩いている場所を地図でタップすると記録されます</div>
+  </div>
+  <div class="bar">
+    <div class="seg" role="group" aria-label="モード">
+      <button id="mView" aria-pressed="true">見る</button>
+      <button id="mRec" aria-pressed="false">記録する</button>
+    </div>
+    <span class="clock" id="clock">0:00</span>
+    <span class="where" id="where">まだ地点がありません。「記録する」から始めましょう</span>
+    <label class="chk"><input type="checkbox" id="follow" checked>地図を追従</label>
+  </div>
+</main>
+
+<style>
+.list h2{font-size:24px;margin-bottom:4px}
+.list .note{color:var(--sub);font-size:14px;margin:0 0 12px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-size:13px;color:var(--sub);font-weight:600}
+td.t button{font-variant-numeric:tabular-nums;white-space:nowrap;padding:0 12px}
+td input{width:100%;min-height:44px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--bg)}
+tr.now td{background:color-mix(in srgb,var(--pink) 12%,transparent)}
+td.x{width:1%;white-space:nowrap}
+.est{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--sub);margin-bottom:4px}
+.empty{padding:22px;border:1px dashed var(--line);border-radius:14px;color:var(--sub);text-align:center}
+</style>
+<section class="band list">
+  <h2>記録した地点</h2>
+  <p class="note">「推定」は動画のチャプター（場所名）から位置を推定した候補で、白い点で表示されます。時刻を押してその場面に移り、「記録する」で正しい場所をタップすると確定した地点に置き換わります。時刻を押すとその場面へ。地図上の道すじをタップしても、その場面に飛べます。紫の点はEPCOTの主な場所の目安（位置はおおよそ）で、記録モード中に押すとその地点で記録できます。</p>
+  <div id="listWrap"></div>
+</section>
+
+<style>
+details{border:1px solid var(--line);border-radius:14px;padding:12px 16px;background:var(--card)}
+summary{cursor:pointer;font-weight:600;min-height:32px}
+textarea{width:100%;min-height:140px;margin:10px 0;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-family:ui-monospace,monospace;font-size:13px}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(20px);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;opacity:0;transition:.25s;z-index:1000;max-width:90vw;font-size:14px}
+.toast.on{opacity:1;transform:translateX(-50%)}
+</style>
+<section class="band">
+  <details>
+    <summary>データの書き出し・読み込み</summary>
+    <textarea id="io" spellcheck="false" aria-label="地点データ（JSON）"></textarea>
+    <div class="row">
+      <button id="exp">今のデータを表示</button>
+      <button id="copy">コピー</button>
+      <button id="imp">貼り付けたデータを読み込む</button>
+      <button id="clear">この動画の記録を消す</button>
+    </div>
+  </details>
+</section>
+<div class="toast" id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const fmt=t=>{t=Math.max(0,Math.floor(t||0));const h=Math.floor(t/3600),m=Math.floor(t%3600/60),s=t%60;return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(s).padStart(2,'0')};
+const LS='walkmap:';
+let vid='5LxEk7euAh0',pts=[],mode='view',player=null,ready=false,curIdx=-1,toastTimer=null;
+
+function toast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('on');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('on'),2200)}
+function load(){try{pts=JSON.parse(localStorage.getItem(LS+vid))||[]}catch(e){pts=[]}}
+function save(){try{localStorage.setItem(LS+vid,JSON.stringify(pts))}catch(e){}}
+function parseId(s){s=s.trim();const m=s.match(/(?:v=|youtu\.be\/|embed\/|shorts\/|live\/)([\w-]{11})/);if(m)return m[1];return /^[\w-]{11}$/.test(s)?s:null}
+
+// 地図
+const map=L.map('map',{preferCanvas:true,fadeAnimation:false}).setView([28.3712,-81.5494],16);
+const bases={
+  '航空写真':L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles © Esri'}),
+  '地図':L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'})
+};
+bases['地図'].addTo(map);
+L.control.layers(bases,null,{position:'topright'}).addTo(map);
+
+// 動画ごとの下準備（目安の場所と、チャプターから推定した地点）
+const PRESETS={
+ 'Q-1FkUNb-yY':{center:[28.3712,-81.5494],zoom:16,ref:[['スペースシップ・アース',28.3753,-81.5494],['メキシコ',28.3722,-81.5513],['ノルウェー',28.3711,-81.5524],['中国',28.3699,-81.5532],['ドイツ',28.3686,-81.5528],['イタリア',28.3675,-81.5517],['アメリカン・アドベンチャー',28.3670,-81.5494],['日本',28.3675,-81.5470],['モロッコ',28.3684,-81.5458],['フランス',28.3695,-81.5455],['イギリス',28.3709,-81.5458],['カナダ',28.3721,-81.5470]],seed:[]},
+ '5LxEk7euAh0':{center:[40.7560,-73.9800],zoom:16,ref:[['ブライアント・パーク',40.7536,-73.9832],['ラジオシティ',40.7600,-73.9800],['ロックフェラー・センター',40.7587,-73.9787],['セント・パトリック大聖堂',40.7585,-73.9760],['ニューヨーク公共図書館',40.7532,-73.9822],['ワン・ヴァンダービルト',40.7531,-73.9787],['グランド・セントラル駅',40.7527,-73.9772],['クライスラー・ビル',40.7516,-73.9755],['エンパイア・ステート・ビル',40.7484,-73.9857]],
+  seed:[[0,40.7546,-73.9843,'ブライアント・パークと42丁目'],[233,40.7581,-73.9818,'6番街の朝ラッシュ'],[430,40.7600,-73.9800,'ラジオシティ'],[645,40.7588,-73.9790,'ロックフェラーのツリーとリンク'],[707,40.7586,-73.9784,'朝のアイススケート'],[780,40.7582,-73.9768,'サックスとセント・パトリック'],[1088,40.7554,-73.9793,'エンパイア・ステートが見える'],[1398,40.7531,-73.9813,'ニューヨーク公共図書館'],[1585,40.7518,-73.9805,'東40丁目の湯気'],[1780,40.7529,-73.9789,'ワン・ヴァンダービルトを見上げる'],[1875,40.7520,-73.9768,'東42丁目とパーク・アベニュー高架'],[1980,40.7518,-73.9760,'グランド・セントラルとクライスラー'],[2183,40.7523,-73.9776,'ヴァンダービルト・ホール'],[2280,40.7527,-73.9772,'メイン・コンコース'],[2442,40.7533,-73.9768,'ホーム'],[2660,40.7522,-73.9781,'42丁目に戻る']]}
+};
+const refLayer=L.layerGroup().addTo(map);
+function applyPreset(){
+  refLayer.clearLayers();
+  const pr=PRESETS[vid];if(!pr)return;
+  pr.ref.forEach(([n,a,b])=>{
+    L.circleMarker([a,b],{radius:6,color:'#fff',weight:1.5,fillColor:'#7a5cff',fillOpacity:.95,bubblingMouseEvents:false})
+     .bindTooltip(n).on('click',()=>{if(mode==='rec')addPt(a,b,n);else toast(n+'（目安）')}).addTo(refLayer);
+  });
+  if(!pts.length&&pr.seed.length){pts=pr.seed.map(([t,lat,lng,label])=>({t,lat,lng,label,est:true}));save()}
+  if(!pts.length)map.setView(pr.center,pr.zoom);
+}
+
+const route=L.polyline([],{color:'#ffc21a',weight:5,opacity:.9,bubblingMouseEvents:true}).addTo(map);
+const done=L.polyline([],{color:'#ff4f8b',weight:6,opacity:.95}).addTo(map);
+const wpLayer=L.layerGroup().addTo(map);
+const me=L.circleMarker([28.3712,-81.5494],{radius:10,color:'#fff',weight:3,fillColor:'#ff4f8b',fillOpacity:1,interactive:false});
+
+function posAt(t){
+  if(!pts.length)return null;
+  if(t<=pts[0].t)return {ll:[pts[0].lat,pts[0].lng],i:0};
+  for(let i=1;i<pts.length;i++){
+    if(t<=pts[i].t){const a=pts[i-1],b=pts[i],f=b.t===a.t?1:(t-a.t)/(b.t-a.t);return {ll:[a.lat+(b.lat-a.lat)*f,a.lng+(b.lng-a.lng)*f],i}}
+  }
+  const l=pts[pts.length-1];return {ll:[l.lat,l.lng],i:pts.length};
+}
+
+function render(){
+  pts.sort((a,b)=>a.t-b.t);
+  route.setLatLngs(pts.map(p=>[p.lat,p.lng]));
+  wpLayer.clearLayers();
+  pts.forEach(p=>{
+    L.circleMarker([p.lat,p.lng],{radius:5,color:'#13233f',weight:2,fillColor:p.est?'#ffffff':'#ffc21a',fillOpacity:1,bubblingMouseEvents:false})
+     .bindTooltip(fmt(p.t)+(p.label?' '+p.label:'')).on('click',()=>seek(p.t)).addTo(wpLayer);
+  });
+  if(pts.length){if(!map.hasLayer(me))me.addTo(map)}else if(map.hasLayer(me))map.removeLayer(me);
+  const w=$('#listWrap');
+  if(!pts.length){w.innerHTML='<div class="empty">まだ記録はありません。「記録する」を押して、動画を再生しながら地図をタップしてみてください。</div>';return}
+  const tb=document.createElement('table');
+  tb.innerHTML='<thead><tr><th>時刻</th><th>メモ（ここ素敵、など）</th><th></th></tr></thead>';
+  const body=document.createElement('tbody');
+  pts.forEach((p,i)=>{
+    const tr=document.createElement('tr');tr.dataset.i=i;
+    const t=document.createElement('td');t.className='t';const tbtn=document.createElement('button');tbtn.textContent=fmt(p.t);tbtn.onclick=()=>{seek(p.t);map.panTo([p.lat,p.lng])};t.append(tbtn);
+    const m=document.createElement('td');const inp=document.createElement('input');inp.value=p.label||'';inp.placeholder='メモを追加';if(p.est){const b=document.createElement('span');b.className='est';b.textContent='推定';m.append(b)}inp.setAttribute('aria-label',fmt(p.t)+'のメモ');inp.onchange=()=>{p.label=inp.value;save();render()};m.append(inp);
+    const x=document.createElement('td');x.className='x';const del=document.createElement('button');del.textContent='削除';del.onclick=()=>{pts.splice(i,1);save();render();toast('削除しました')};x.append(del);
+    tr.append(t,m,x);body.append(tr);
+  });
+  tb.append(body);w.replaceChildren(tb);curIdx=-1;
+}
+
+function addPt(lat,lng,label){
+  if(!ready){toast('動画の準備ができるまで少し待ってください');return}
+  const t=player.getCurrentTime();
+  const same=pts.findIndex(p=>Math.abs(p.t-t)<(p.est?5:1));
+  const p={t:Math.round(t*10)/10,lat:+lat.toFixed(6),lng:+lng.toFixed(6),label:label||''};
+  if(same>=0)pts[same]=p;else pts.push(p);
+  save();render();tick(true);toast(fmt(t)+' の地点を記録しました');
+}
+function seek(t){if(!ready)return;player.seekTo(t,true);player.playVideo();setTimeout(()=>tick(true),300)}
+
+map.on('click',e=>{
+  if(mode==='rec'){addPt(e.latlng.lat,e.latlng.lng,'');return}
+  if(pts.length<2){toast('地点が2つ以上あると、道すじから場面へ飛べます');return}
+  const P=map.latLngToContainerPoint(e.latlng);let best=null;
+  for(let i=1;i<pts.length;i++){
+    const A=map.latLngToContainerPoint([pts[i-1].lat,pts[i-1].lng]),B=map.latLngToContainerPoint([pts[i].lat,pts[i].lng]);
+    const dx=B.x-A.x,dy=B.y-A.y,len2=dx*dx+dy*dy;
+    let f=len2?((P.x-A.x)*dx+(P.y-A.y)*dy)/len2:0;f=Math.max(0,Math.min(1,f));
+    const d=Math.hypot(P.x-(A.x+dx*f),P.y-(A.y+dy*f));
+    if(!best||d<best.d)best={d,t:pts[i-1].t+(pts[i].t-pts[i-1].t)*f};
+  }
+  if(best&&best.d<32){seek(best.t);toast(fmt(best.t)+' の場面へ')}else toast('黄色い道すじの近くをタップすると、その場面へ飛びます');
+});
+
+function setMode(m){mode=m;$('#mView').setAttribute('aria-pressed',m==='view');$('#mRec').setAttribute('aria-pressed',m==='rec');$('#mapbox').classList.toggle('rec',m==='rec')}
+$('#mView').onclick=()=>setMode('view');
+$('#mRec').onclick=()=>setMode('rec');
+
+let lastSec=-1,lastT=-1;
+function tick(force){
+  if(!ready||typeof player.getCurrentTime!=='function')return;
+  const t=player.getCurrentTime();
+  if(!force&&Math.abs(t-lastT)<0.2)return;
+  lastT=t;
+  const sec=Math.floor(t);if(sec!==lastSec){lastSec=sec;$('#clock').textContent=fmt(t)}
+  const pos=posAt(t);
+  if(!pos){$('#where').textContent='まだ地点がありません。「記録する」から始めましょう';return}
+  me.setLatLng(pos.ll);
+  done.setLatLngs(pts.slice(0,pos.i).map(p=>[p.lat,p.lng]).concat([pos.ll]));
+  const idx=Math.max(0,pos.i-1);
+  const near=pts[Math.min(idx,pts.length-1)];
+  const w=near.label?'いまは「'+near.label+'」のあたり':'記録 '+pts.length+'地点';
+  if($('#where').textContent!==w)$('#where').textContent=w;
+  if(idx!==curIdx){document.querySelectorAll('tr.now').forEach(r=>r.classList.remove('now'));const r=document.querySelector('tbody tr[data-i="'+idx+'"]');if(r)r.classList.add('now');curIdx=idx}
+  const playing=player.getPlayerState&&player.getPlayerState()===1;
+  if($('#follow').checked&&playing&&!map.getBounds().pad(-0.25).contains(pos.ll))map.panTo(pos.ll);
+}
+let timer=null;
+function startTick(){if(!timer)timer=setInterval(tick,400)}
+function stopTick(){clearInterval(timer);timer=null;tick(true)}
+
+function fit(){if(pts.length>1)map.fitBounds(route.getBounds(),{padding:[30,30]});else if(pts.length)map.setView([pts[0].lat,pts[0].lng],17)}
+
+$('#loadForm').addEventListener('submit',e=>{
+  e.preventDefault();const id=parseId($('#vidIn').value);
+  if(!id){toast('YouTubeのURLか動画IDを入れてください');return}
+  vid=id;load();applyPreset();render();fit();
+  if(ready)player.cueVideoById(vid);
+  toast('動画を読み込みました');
+});
+
+$('#exp').onclick=()=>{$('#io').value=JSON.stringify({video:vid,points:pts},null,1)};
+$('#copy').onclick=async()=>{if(!$('#io').value)$('#exp').onclick();try{await navigator.clipboard.writeText($('#io').value);toast('コピーしました')}catch(e){$('#io').select();toast('選択しました。手動でコピーしてください')}};
+$('#imp').onclick=()=>{
+  try{const d=JSON.parse($('#io').value);const arr=Array.isArray(d)?d:d.points;
+    if(!Array.isArray(arr))throw 0;
+    pts=arr.filter(p=>isFinite(p.t)&&isFinite(p.lat)&&isFinite(p.lng)).map(p=>({t:+p.t,lat:+p.lat,lng:+p.lng,label:String(p.label||'')}));
+    save();render();fit();tick(true);toast(pts.length+'地点を読み込みました');
+  }catch(e){toast('データの形式が読み取れませんでした')}
+};
+$('#clear').onclick=()=>{if(!pts.length)return;const b=$('#clear');if(b.dataset.sure){pts=[];save();render();b.textContent='この動画の記録を消す';delete b.dataset.sure;toast('消去しました')}else{b.dataset.sure=1;b.textContent='もう一度押すと消去';setTimeout(()=>{b.textContent='この動画の記録を消す';delete b.dataset.sure},3000)}};
+
+// YouTube
+window.onYouTubeIframeAPIReady=()=>{
+  player=new YT.Player('yt',{videoId:vid,playerVars:{playsinline:1,rel:0},events:{onReady:()=>{ready=true;tick(true)},onStateChange:e=>{e.data===1?startTick():stopTick()}}});
+};
+load();applyPreset();render();fit();
+const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';document.body.append(s);
+}
+</script>
+</body>
+</html>
